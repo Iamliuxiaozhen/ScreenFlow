@@ -1,0 +1,21 @@
+[package]
+name = "screenflow-cli"
+description = "Command-line interface for ScreenFlow (status, discover, doctor, pause, resume)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "screenflow"
+path = "src/main.rs"
+
+[dependencies]
+screenflow-core = { path = "../screenflow-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+anyhow = "1"
+tokio = { version = "1", features = ["rt", "macros"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
