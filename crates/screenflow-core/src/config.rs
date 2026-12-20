@@ -195,6 +195,18 @@ impl Default for Config {
 }
 
 impl Config {
+    /// Default user configuration file path (`$XDG_CONFIG_HOME/screenflow/config.toml`
+    /// or `$HOME/.config/screenflow/config.toml`).
+    pub fn default_path() -> std::path::PathBuf {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+            return std::path::PathBuf::from(xdg).join("screenflow/config.toml");
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return std::path::PathBuf::from(home).join(".config/screenflow/config.toml");
+        }
+        std::path::PathBuf::from("config.toml")
+    }
+
     pub fn parse(text: &str) -> Result<Config, ConfigError> {
         let cfg: Config = toml::from_str(text).map_err(|e| ConfigError::Parse(e.to_string()))?;
         cfg.validate()?;

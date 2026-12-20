@@ -11,7 +11,7 @@ pub type Ms = u64;
 /// `"<manufacturer>|<model>|<serial>"` when the EDID serial is known, otherwise the
 /// connector name (for example `eDP-1`). Connector names can change when cables are
 /// replugged, so the serial form is preferred.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct DisplayKey(pub String);
 
@@ -48,13 +48,30 @@ impl From<&str> for DisplayKey {
 }
 
 /// A physical output as reported by the compositor.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Display {
     pub key: DisplayKey,
     pub connector: String,
     pub model: String,
     pub manufacturer: String,
     pub serial: String,
+    #[serde(default)]
+    pub x: i32,
+    #[serde(default)]
+    pub y: i32,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+}
+
+impl Display {
+    /// True when the EDID serial is missing or a generic placeholder (`"1"`), meaning
+    /// the key falls back to the connector name or may collide across identical dongles.
+    pub fn has_unstable_key(&self) -> bool {
+        let s = self.serial.trim();
+        s.is_empty() || s == "1"
+    }
 }
 
 /// A normal application window.
@@ -98,10 +115,25 @@ pub struct Sink {
     pub product_name: Option<String>,
 }
 
+/// An available port on a sound card (used by `discover` and `doctor` to explain why a
+/// physically connected HDMI monitor currently has no active sink).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardPort {
+    pub card_name: String,
+    pub active_profile: String,
+    pub port_name: String,
+    #[serde(default)]
+    pub product_name: Option<String>,
+    #[serde(default)]
+    pub profiles: Vec<String>,
+}
+
 /// Snapshot of the audio server state.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Audio {
     pub streams: Vec<Stream>,
     pub sinks: Vec<Sink>,
     pub default_sink: Option<String>,
+    #[serde(default)]
+    pub ports: Vec<CardPort>,
 }

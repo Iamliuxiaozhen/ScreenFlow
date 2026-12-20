@@ -1,0 +1,18 @@
+{
+    "KPlugin": {
+        "Id": "screenflow",
+        "Name": "ScreenFlow",
+        "Description": "Reports windows to the ScreenFlow daemon. Loaded and unloaded by screenflowd itself; do not enable it manually.",
+        "Authors": [
+            {
+                "Name": "Oliver Lin"
+            }
+        ],
+        "License": "MIT",
+        "Version": "0.1.0",
+        "EnabledByDefault": false
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js",
+    "KPackageStructure": "KWin/Script"
+}

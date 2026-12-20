@@ -9,11 +9,17 @@
 
 pub mod arbiter;
 pub mod config;
+pub mod discover;
 pub mod engine;
+pub mod ipc;
 pub mod matcher;
 pub mod model;
 pub mod sinks;
 
 pub use config::{Arbitration, Config, ConfigError, DeviceMatch, OutputCfg};
+pub use discover::{
+    build_discovery, diagnose, DiscoveredDisplay, DiscoveryResult, DoctorFinding, Severity,
+};
 pub use engine::{Action, Engine, Event, RouteState, StreamReport};
-pub use model::{Audio, Display, DisplayKey, Ms, Sink, Stream, Window};
+pub use ipc::{DaemonState, MoveRecord, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE};
+pub use model::{Audio, CardPort, Display, DisplayKey, Ms, Sink, Stream, Window};

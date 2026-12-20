@@ -1,0 +1,63 @@
+[
+ {
+  "index": 2961,
+  "driver": "PipeWire",
+  "owner_module": null,
+  "client": "2960",
+  "sink": 61,
+  "sample_specification": "s16le 1ch 44100Hz",
+  "channel_map": "mono",
+  "format": "pcm, format.sample_format = \"\\\"s16le\\\"\"  format.rate = \"44100\"  format.channels = \"1\"  format.channel_map = \"\\\"mono\\\"\"",
+  "corked": false,
+  "mute": false,
+  "volume": {
+   "mono": {
+    "value": 65536,
+    "value_percent": "100%",
+    "db": "0.00 dB"
+   }
+  },
+  "balance": 0.0,
+  "buffer_latency_usec": 0.0,
+  "sink_latency_usec": 0.0,
+  "resample_method": "PipeWire",
+  "properties": {
+   "client.api": "pipewire-pulse",
+   "pulse.server.type": "unix",
+   "application.name": "fixture-player",
+   "application.process.id": "930521",
+   "application.process.user": "user",
+   "application.process.host": "testhost",
+   "application.process.binary": "ffmpeg",
+   "application.language": "C",
+   "window.x11.display": ":0",
+   "application.process.machine_id": "0000",
+   "application.process.session_id": "3",
+   "media.name": "Playback",
+   "pulse.corked": "false",
+   "node.rate": "1/44100",
+   "node.latency": "8192/44100",
+   "stream.is-live": "true",
+   "node.name": "fixture-player",
+   "node.want-driver": "true",
+   "node.autoconnect": "true",
+   "media.class": "Stream/Output/Audio",
+   "port.group": "stream.0",
+   "adapt.follower.spa-node": "",
+   "object.register": "false",
+   "factory.id": "7",
+   "clock.quantum-limit": "8192",
+   "node.loop.name": "data-loop.0",
+   "library.name": "audioconvert/libspa-audioconvert",
+   "client.id": "97",
+   "object.id": "117",
+   "object.serial": "2961",
+   "node.driver-id": "44",
+   "pulse.attr.maxlength": "4194304",
+   "pulse.attr.tlength": "176400",
+   "pulse.attr.prebuf": "174638",
+   "pulse.attr.minreq": "1764",
+   "module-stream-restore.id": "sink-input-by-application-name:fixture-player"
+  }
+ }
+]

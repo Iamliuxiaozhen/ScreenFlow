@@ -8,7 +8,7 @@ use crate::config::{Arbitration, Config, DeviceMatch, OutputCfg};
 use crate::matcher::{self, ProcTree};
 use crate::model::{Audio, Display, DisplayKey, Ms, Stream, Window};
 use crate::sinks::resolve_sink;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A move we just issued may not be visible in the next audio snapshot yet. Within this window
@@ -40,7 +40,7 @@ pub enum Action {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", content = "detail", rename_all = "snake_case")]
 pub enum RouteState {
     /// No window of any application matched this stream.
@@ -62,7 +62,7 @@ pub enum RouteState {
     Paused,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamReport {
     pub stream: u32,
     pub app: String,
@@ -191,6 +191,13 @@ impl Engine {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Tell the engine that a [`Action::Move`] could not be carried out, so that it is not
+    /// mistaken for a manual change and is tried again after `retry_in` ms.
+    pub fn move_failed(&mut self, stream: u32, now: Ms, retry_in: Ms) {
+        self.managed.remove(&stream);
+        self.touch(now.saturating_add(retry_in));
     }
 
     /// Moves that put every stream we manage back on the default sink. Used on clean exit.
@@ -510,6 +517,7 @@ mod tests {
             streams,
             sinks: sinks(with_hdmi),
             default_sink: Some(ANALOG.into()),
+            ports: Vec::new(),
         }
     }
 
@@ -995,6 +1003,27 @@ mod tests {
         assert_eq!(e.windows().count(), 0);
         e.handle(Event::WindowChanged(win("z", -1, CAP)), 1);
         assert_eq!(e.windows().count(), 0);
+    }
+
+    #[test]
+    fn failed_move_is_retried_and_not_taken_for_manual() {
+        let mut e = Engine::new(cfg());
+        resync(&mut e, vec![win("w1", 100, CAP)], 0);
+        e.handle(
+            Event::Audio(audio(vec![st(1, 100, "mpv", ANALOG)], true)),
+            0,
+        );
+        assert_eq!(strip(e.tick(0, &no_tree())), mv(1, HDMI));
+        e.move_failed(1, 0, 1000);
+        e.handle(
+            Event::Audio(audio(vec![st(1, 100, "mpv", ANALOG)], true)),
+            100,
+        );
+        assert_eq!(
+            strip(e.tick(100, &no_tree())),
+            mv(1, HDMI),
+            "retried without waiting for a grace period"
+        );
     }
 
     #[test]
