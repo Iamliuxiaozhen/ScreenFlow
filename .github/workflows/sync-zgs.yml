@@ -1,0 +1,32 @@
+name: Sync published release to ZGS
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  sync-zgs:
+    name: Request ZGS package build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Request ZGS build
+        env:
+          ZGS_TOKEN: ${{ secrets.ZGS_KEYS }}
+          PACKAGE_URL: https://github.com/${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          test -n "$ZGS_TOKEN"
+          echo "Requesting ZGS build for $PACKAGE_URL ($RELEASE_TAG)"
+          curl --fail-with-body --silent --show-error --retry 3 \
+            --request POST \
+            --url https://dash.zitzhen.cn/api/v1/builds \
+            --header "Authorization: Bearer $ZGS_TOKEN" \
+            --header 'Content-Type: application/json' \
+            --data "$(jq -cn --arg package "$PACKAGE_URL" \
+              '{source: "zgs", package: $package}')"
