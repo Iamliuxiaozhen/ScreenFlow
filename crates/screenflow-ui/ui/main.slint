@@ -1,0 +1,933 @@
+import {
+    AboutSlint,
+    Button,
+    CheckBox,
+    ComboBox,
+    LineEdit,
+    ScrollView,
+    SpinBox,
+    Switch,
+} from "std-widgets.slint";
+
+export struct DisplayRow {
+    id: string,
+    title: string,
+    subtitle: string,
+    position-tag: string,
+    notice: string,
+    notice-kind: int,
+    options: [string],
+    selected-index: int,
+    priority: int,
+    is-device: bool,
+    active-streams: int,
+}
+
+export struct StreamRow {
+    title: string,
+    detail: string,
+    state-badge: string,
+    state-kind: int,
+}
+
+export struct AppRuleRow {
+    target: string,
+    enabled: bool,
+    strategy-index: int,
+    pin-index: int,
+}
+
+component NavTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+
+    height: 34px;
+    min-width: label-txt.preferred-width + 26px;
+    border-radius: 6px;
+    background: active ? #262d3a : (ta.has-hover ? #1d222c : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: #364154;
+
+    label-txt := Text {
+        text: root.label;
+        color: root.active ? #eef2f7 : #9aa3b2;
+        font-size: 13px;
+        font-weight: root.active ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component StatusPill inherits Rectangle {
+    in property <string> label;
+    in property <int> kind; // 0 neutral, 1 ok, 2 warn, 3 err
+
+    height: 22px;
+    width: txt.preferred-width + 16px;
+    border-radius: 4px;
+    background: kind == 1 ? #163730 : (kind == 2 ? #3a2e16 : (kind == 3 ? #3b1c20 : #252a35));
+    border-width: 1px;
+    border-color: kind == 1 ? #2eb89a : (kind == 2 ? #e5a93c : (kind == 3 ? #e05d5d : #363e4d));
+
+    txt := Text {
+        text: root.label;
+        font-size: 11px;
+        font-weight: 600;
+        color: root.kind == 1 ? #5ce0c3 : (root.kind == 2 ? #f2c46d : (root.kind == 3 ? #f28b8b : #b4bcc9));
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "ScreenFlow — 显示器音频路由";
+    preferred-width: 880px;
+    preferred-height: 640px;
+    min-width: 720px;
+    min-height: 520px;
+    background: #151820;
+
+    in-out property <int> active-tab: 0;
+    in property <bool> daemon-online: false;
+    in property <bool> paused: false;
+    in property <string> status-text: "正在连接 screenflowd…";
+    in property <string> default-sink-text: "-";
+    in property <string> last-move-text: "尚无迁移记录";
+    in property <string> feedback-text: "";
+    in property <bool> feedback-is-error: false;
+
+    in property <[DisplayRow]> displays: [];
+    in property <[StreamRow]> streams: [];
+    in property <[AppRuleRow]> app-rules: [];
+    in property <[string]> pin-display-options: ["不固定 (跟随窗口所在屏幕)"];
+    in-out property <string> new-rule-binary: "";
+
+    in-out property <int> global-arbitration-index: 0;
+    in-out property <int> focus-hysteresis-ms: 400;
+    in-out property <int> settle-ms: 250;
+    in-out property <int> min-move-interval-ms: 1000;
+    in-out property <int> manual-grace-ms: 5000;
+    in-out property <bool> restore-on-exit: true;
+
+    callback toggle-paused();
+    callback auto-discover();
+    callback refresh-now();
+    callback display-output-changed(int, int);
+    callback display-priority-changed(int, int);
+    callback add-app-rule(string);
+    callback remove-app-rule(int);
+    callback app-rule-updated(int, bool, int, int);
+    callback general-updated(int, int, int, int, int, bool);
+
+    function emit-general() {
+        root.general-updated(
+            root.global-arbitration-index,
+            root.focus-hysteresis-ms,
+            root.settle-ms,
+            root.min-move-interval-ms,
+            root.manual-grace-ms,
+            root.restore-on-exit
+        );
+    }
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // Top header bar
+        Rectangle {
+            height: 58px;
+            background: #1a1e28;
+
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 18px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: "ScreenFlow";
+                            color: #eef2f7;
+                            font-size: 17px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "按显示器单应用音频路由";
+                            color: #7f8999;
+                            font-size: 11px;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+
+                        NavTab {
+                            label: "显示器与输出";
+                            active: root.active-tab == 0;
+                            clicked => { root.active-tab = 0; }
+                        }
+                        NavTab {
+                            label: "应用覆盖";
+                            active: root.active-tab == 1;
+                            clicked => { root.active-tab = 1; }
+                        }
+                        NavTab {
+                            label: "仲裁与行为";
+                            active: root.active-tab == 2;
+                            clicked => { root.active-tab = 2; }
+                        }
+                        NavTab {
+                            label: "关于";
+                            active: root.active-tab == 3;
+                            clicked => { root.active-tab = 3; }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+
+                    Button {
+                        text: root.paused ? "恢复路由" : "暂停路由";
+                        enabled: root.daemon-online;
+                        clicked => { root.toggle-paused(); }
+                    }
+                    Button {
+                        text: "刷新";
+                        clicked => { root.refresh-now(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                width: 100%;
+                background: #2a3140;
+            }
+        }
+
+        // Offline / feedback banner
+        if !root.daemon-online || root.feedback-text != "" : Rectangle {
+            height: 36px;
+            background: (!root.daemon-online || root.feedback-is-error) ? #2c191d : #172b27;
+
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                alignment: start;
+
+                Text {
+                    vertical-alignment: center;
+                    font-size: 12px;
+                    color: (!root.daemon-online || root.feedback-is-error) ? #f29b9b : #6be3c8;
+                    text: !root.daemon-online
+                        ? "守护进程 screenflowd 未运行 — 当前可直接编辑本地配置，启动 screenflowd 后自动生效。"
+                        : root.feedback-text;
+                }
+            }
+        }
+
+        // Main content area
+        Rectangle {
+            vertical-stretch: 1;
+            background: #151820;
+
+            // TAB 0: Displays & Live Streams
+            if root.active-tab == 0 : ScrollView {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+                    alignment: start;
+
+                    // Spatial desk topology strip
+                    if root.displays.length > 0 : Rectangle {
+                        background: #1b1f29;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: #2a3140;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "桌面屏幕拓扑 (按水平坐标从左到右排列)";
+                                    color: #9aa3b2;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                                Button {
+                                    text: "自动匹配显示器输出";
+                                    clicked => { root.auto-discover(); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                for d in root.displays : Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-height: 68px;
+                                    border-radius: 6px;
+                                    background: d.is-device ? #182b29 : #222734;
+                                    border-width: 1px;
+                                    border-color: d.is-device ? #2eb89a : #343c4d;
+
+                                    VerticalLayout {
+                                        padding: 10px;
+                                        spacing: 4px;
+                                        alignment: center;
+
+                                        HorizontalLayout {
+                                            alignment: space-between;
+                                            Text {
+                                                text: d.position-tag;
+                                                color: d.is-device ? #5ce0c3 : #8a94a6;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                            }
+                                            if d.active-streams > 0 : Text {
+                                                text: d.active-streams + " 条音频流";
+                                                color: #5ce0c3;
+                                                font-size: 11px;
+                                                font-weight: 600;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: d.title;
+                                            color: #eef2f7;
+                                            font-size: 13px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.displays.length == 0 : Rectangle {
+                        min-height: 110px;
+                        border-radius: 8px;
+                        background: #1b1f29;
+                        border-width: 1px;
+                        border-color: #2a3140;
+
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 10px;
+                            alignment: center;
+                            Text {
+                                text: "尚未检测到显示器或配置条目";
+                                color: #eef2f7;
+                                font-size: 14px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: "启动 screenflowd 后点击下方按钮，自动读取 KWin 显示器并匹配音频输出设备。";
+                                color: #9aa3b2;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                            }
+                            HorizontalLayout {
+                                alignment: center;
+                                Button {
+                                    text: "自动匹配显示器输出";
+                                    clicked => { root.auto-discover(); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Per-display audio binding rows
+                    VerticalLayout {
+                        spacing: 10px;
+                        for d[idx] in root.displays : Rectangle {
+                            border-radius: 8px;
+                            background: #1d222d;
+                            border-width: 1px;
+                            border-color: d.notice-kind == 3 ? #6e2e33 : #2b3242;
+
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    alignment: space-between;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 3px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: d.title;
+                                            color: #eef2f7;
+                                            font-size: 14px;
+                                            font-weight: 600;
+                                        }
+                                        Text {
+                                            text: d.subtitle;
+                                            color: #8b95a7;
+                                            font-size: 12px;
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 12px;
+                                        alignment: end;
+
+                                        VerticalLayout {
+                                            spacing: 3px;
+                                            Text {
+                                                text: "绑定音频输出";
+                                                color: #8b95a7;
+                                                font-size: 11px;
+                                            }
+                                            ComboBox {
+                                                width: 280px;
+                                                model: d.options;
+                                                current-index: d.selected-index;
+                                                selected(_) => {
+                                                    root.display-output-changed(idx, self.current-index);
+                                                }
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            spacing: 3px;
+                                            Text {
+                                                text: "优先级";
+                                                color: #8b95a7;
+                                                font-size: 11px;
+                                            }
+                                            SpinBox {
+                                                width: 104px;
+                                                minimum: -100;
+                                                maximum: 100;
+                                                value: d.priority;
+                                                enabled: d.is-device;
+                                                edited(val) => {
+                                                    root.display-priority-changed(idx, val);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if d.notice != "" : Text {
+                                    text: d.notice;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                    color: d.notice-kind == 3 ? #f08989 : (d.notice-kind == 2 ? #e8bc68 : #66d9be);
+                                }
+                            }
+                        }
+                    }
+
+                    // Active audio streams section
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "当前活跃音频流";
+                            color: #c8d0dc;
+                            font-size: 13px;
+                            font-weight: 600;
+                        }
+
+                        if root.streams.length == 0 : Rectangle {
+                            height: 46px;
+                            border-radius: 6px;
+                            background: #1a1e28;
+                            border-width: 1px;
+                            border-color: #262c3a;
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                Text {
+                                    text: "当前没有应用正在播放音频。应用开始播放时会自动按所在屏幕路由。";
+                                    color: #7f8999;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        for s in root.streams : Rectangle {
+                            border-radius: 6px;
+                            background: #1b202b;
+                            border-width: 1px;
+                            border-color: #283040;
+
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 12px;
+                                alignment: space-between;
+
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    horizontal-stretch: 1;
+                                    Text {
+                                        text: s.title;
+                                        color: #eef2f7;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: s.detail;
+                                        color: #8b95a7;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    StatusPill {
+                                        label: s.state-badge;
+                                        kind: s.state-kind;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TAB 1: Per-Application Override Rules
+            if root.active-tab == 1 : ScrollView {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+                    alignment: start;
+
+                    Rectangle {
+                        border-radius: 8px;
+                        background: #1d222d;
+                        border-width: 1px;
+                        border-color: #2b3242;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            Text {
+                                text: "新增应用覆盖规则";
+                                color: #eef2f7;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+                            Text {
+                                text: "输入进程二进制名（如 chrome、mpv、firefox），或以 class: 开头按窗口类名匹配（如 class:org.kde.konsole）。";
+                                color: #8b95a7;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 10px;
+                                LineEdit {
+                                    horizontal-stretch: 1;
+                                    placeholder-text: "例如: chrome 或 mpv 或 class:google-chrome";
+                                    text <=> root.new-rule-binary;
+                                    accepted(t) => {
+                                        if t != "" {
+                                            root.add-app-rule(t);
+                                            root.new-rule-binary = "";
+                                        }
+                                    }
+                                }
+                                Button {
+                                    text: "添加规则";
+                                    enabled: root.new-rule-binary != "";
+                                    clicked => {
+                                        root.add-app-rule(root.new-rule-binary);
+                                        root.new-rule-binary = "";
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.app-rules.length == 0 : Rectangle {
+                        height: 64px;
+                        border-radius: 8px;
+                        background: #1a1e28;
+                        border-width: 1px;
+                        border-color: #262c3a;
+
+                        HorizontalLayout {
+                            padding: 16px;
+                            Text {
+                                text: "暂无单独覆盖的应用 — 所有应用默认跟随全局仲裁策略与窗口所在屏幕。";
+                                color: #8b95a7;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    for r[idx] in root.app-rules : Rectangle {
+                        border-radius: 8px;
+                        background: #1d222d;
+                        border-width: 1px;
+                        border-color: #2b3242;
+
+                        HorizontalLayout {
+                            padding: 14px;
+                            spacing: 12px;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 4px;
+                                Text {
+                                    text: r.target;
+                                    color: #eef2f7;
+                                    font-size: 14px;
+                                    font-weight: 600;
+                                }
+                                CheckBox {
+                                    text: "启用自动路由";
+                                    checked: r.enabled;
+                                    toggled => {
+                                        root.app-rule-updated(idx, self.checked, r.strategy-index, r.pin-index);
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text {
+                                    text: "多窗口仲裁策略";
+                                    color: #8b95a7;
+                                    font-size: 11px;
+                                }
+                                ComboBox {
+                                    width: 190px;
+                                    model: ["跟随全局默认", "A: 最近聚焦窗口 (focus)", "B: 屏幕优先级 (priority)"];
+                                    current-index: r.strategy-index;
+                                    selected(_) => {
+                                        root.app-rule-updated(idx, r.enabled, self.current-index, r.pin-index);
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text {
+                                    text: "固定目标屏幕";
+                                    color: #8b95a7;
+                                    font-size: 11px;
+                                }
+                                ComboBox {
+                                    width: 230px;
+                                    model: root.pin-display-options;
+                                    current-index: r.pin-index;
+                                    selected(_) => {
+                                        root.app-rule-updated(idx, r.enabled, r.strategy-index, self.current-index);
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: end;
+                                Button {
+                                    text: "删除";
+                                    clicked => { root.remove-app-rule(idx); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TAB 2: Arbitration & Timing Behavior
+            if root.active-tab == 2 : ScrollView {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+                    alignment: start;
+
+                    Rectangle {
+                        border-radius: 8px;
+                        background: #1d222d;
+                        border-width: 1px;
+                        border-color: #2b3242;
+
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 14px;
+
+                            Text {
+                                text: "多窗口跨屏仲裁策略";
+                                color: #eef2f7;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 16px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: "全局默认策略";
+                                        color: #dce2ec;
+                                        font-size: 13px;
+                                    }
+                                    Text {
+                                        text: "A (focus): 同一应用跨多屏时跟随最近聚焦窗口；B (priority): 只要有窗口位于绑定了具体设备的屏幕上，就按屏幕优先级路由。";
+                                        color: #8b95a7;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                ComboBox {
+                                    width: 250px;
+                                    model: ["A: 最近聚焦窗口 (focus)", "B: 屏幕优先级 (priority)"];
+                                    current-index <=> root.global-arbitration-index;
+                                    selected(_) => { root.emit-general(); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 16px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: "焦点切换迟滞 (ms)";
+                                        color: #dce2ec;
+                                        font-size: 13px;
+                                    }
+                                    Text {
+                                        text: "策略 A 下新焦点窗口稳定停留该时长后才切换音频，防止切窗口时声音来回跳变。";
+                                        color: #8b95a7;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                SpinBox {
+                                    width: 140px;
+                                    minimum: 0;
+                                    maximum: 10000;
+                                    step-size: 50;
+                                    value <=> root.focus-hysteresis-ms;
+                                    edited(_) => { root.emit-general(); }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        border-radius: 8px;
+                        background: #1d222d;
+                        border-width: 1px;
+                        border-color: #2b3242;
+
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 14px;
+
+                            Text {
+                                text: "防抖、静默保护与退出恢复";
+                                color: #eef2f7;
+                                font-size: 14px;
+                                font-weight: 600;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 16px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: "窗口拖动防抖 settle_ms (ms)"; color: #dce2ec; font-size: 13px; }
+                                    Text { text: "合并拖动窗口途中的连续屏幕变化事件。"; color: #8b95a7; font-size: 12px; }
+                                }
+                                SpinBox {
+                                    width: 140px;
+                                    minimum: 0;
+                                    maximum: 10000;
+                                    step-size: 50;
+                                    value <=> root.settle-ms;
+                                    edited(_) => { root.emit-general(); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 16px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: "单流最短迁移间隔 min_move_interval_ms (ms)"; color: #dce2ec; font-size: 13px; }
+                                    Text { text: "同一条音频流两次自动迁移之间的最小冷却时间。"; color: #8b95a7; font-size: 12px; }
+                                }
+                                SpinBox {
+                                    width: 140px;
+                                    minimum: 0;
+                                    maximum: 60000;
+                                    step-size: 100;
+                                    value <=> root.min-move-interval-ms;
+                                    edited(_) => { root.emit-general(); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 16px;
+                                alignment: space-between;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    Text { text: "手动覆盖静默期 manual_grace_ms (ms)"; color: #dce2ec; font-size: 13px; }
+                                    Text { text: "当你在系统音量面板或 pavucontrol 手动移动流后，ScreenFlow 在此时间内不抢回控制权。"; color: #8b95a7; font-size: 12px; wrap: word-wrap; }
+                                }
+                                SpinBox {
+                                    width: 140px;
+                                    minimum: 0;
+                                    maximum: 600000;
+                                    step-size: 500;
+                                    value <=> root.manual-grace-ms;
+                                    edited(_) => { root.emit-general(); }
+                                }
+                            }
+
+                            Switch {
+                                text: "守护进程正常退出时，将所有受管音频流迁回系统默认输出";
+                                checked <=> root.restore-on-exit;
+                                toggled => { root.emit-general(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TAB 3: About & Licenses (Slint Royalty-Free 2.0 Attribution)
+            if root.active-tab == 3 : ScrollView {
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 16px;
+                    alignment: start;
+
+                    Rectangle {
+                        border-radius: 8px;
+                        background: #1d222d;
+                        border-width: 1px;
+                        border-color: #2b3242;
+
+                        VerticalLayout {
+                            padding: 18px;
+                            spacing: 8px;
+
+                            Text {
+                                text: "ScreenFlow 0.1.0";
+                                color: #eef2f7;
+                                font-size: 16px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: "KDE Plasma 6 (Wayland) 按显示器单应用音频自动路由工具。";
+                                color: #b4bcc9;
+                                font-size: 13px;
+                            }
+                            Text {
+                                text: "源代码许可证: MIT License — Copyright (c) 2026 Oliver Lin.\n图形界面组件使用 Slint UI 工具包构建（适用 Slint Royalty-free Desktop, Mobile, and Web Applications License Version 2.0）。完整第三方许可证声明见安装包附带的 THIRD-PARTY-NOTICES.md 与 /usr/share/doc/screenflow-ui/copyright。";
+                                color: #8b95a7;
+                                font-size: 12px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        border-radius: 8px;
+                        background: #1d222d;
+                        border-width: 1px;
+                        border-color: #2b3242;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            padding: 16px;
+                            AboutSlint {
+                                max-width: 320px;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bottom persistent status bar
+        Rectangle {
+            height: 36px;
+            background: #191d26;
+
+            Rectangle {
+                y: 0px;
+                height: 1px;
+                width: 100%;
+                background: #2a3140;
+            }
+
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                spacing: 16px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: start;
+
+                    Rectangle {
+                        y: 13px;
+                        width: 9px;
+                        height: 9px;
+                        border-radius: 5px;
+                        background: !root.daemon-online ? #e05d5d : (root.paused ? #e5a93c : #2eb89a);
+                    }
+                    Text {
+                        text: root.status-text;
+                        color: #dce2ec;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "默认输出: " + root.default-sink-text;
+                        color: #8b95a7;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Text {
+                    text: root.last-move-text;
+                    color: #9aa3b2;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
