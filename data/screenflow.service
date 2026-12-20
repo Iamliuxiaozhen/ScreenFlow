@@ -1,0 +1,14 @@
+[Unit]
+Description=ScreenFlow per-display application audio routing daemon
+Documentation=man:screenflowd(1)
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service pipewire-pulse.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/screenflowd
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=ScreenFlow
+GenericName=Per-Display Audio Router
+GenericName[zh_CN]=按显示器音频路由
+Comment=Route individual application audio streams based on which display their window is on
+Comment[zh_CN]=根据窗口所在的显示器自动路由单个应用的音频输出
+Exec=/usr/bin/screenflow-ui
+Icon=screenflow
+Terminal=false
+Categories=AudioVideo;Audio;Settings;
+Keywords=audio;pipewire;display;monitor;hdmi;kwin;routing;
+StartupNotify=true

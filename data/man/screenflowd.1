@@ -1,0 +1,35 @@
+.TH SCREENFLOWD 1 "December 2026" "screenflow 0.1.0" "User Commands"
+.SH NAME
+screenflowd \- background daemon for per-display application audio routing
+.SH SYNOPSIS
+.B screenflowd
+.RI [ OPTIONS ]
+.SH DESCRIPTION
+.B screenflowd
+tracks window positions in KDE Plasma 6 (Wayland) via a lightweight KWin script
+and moves individual application PipeWire/PulseAudio playback streams to the
+sink configured for the window's display without changing the system default sink.
+.SH OPTIONS
+.TP
+.BI \-\-config " PATH"
+Path to the TOML configuration file (default:
+.IR ~/.config/screenflow/config.toml ).
+.TP
+.BI \-\-kwin\-script " PATH"
+Explicit path to the KWin helper script
+.IR main.js .
+.TP
+.B \-\-no\-tray
+Disable the StatusNotifierItem system tray icon.
+.TP
+.B \-\-no\-kwin
+Do not automatically load the KWin window-tracking script.
+.TP
+.BR \-h ", " \-\-help
+Show command-line usage.
+.TP
+.BR \-V ", " \-\-version
+Show version information.
+.SH SEE ALSO
+.BR screenflow (1),
+.BR screenflow-ui (1)

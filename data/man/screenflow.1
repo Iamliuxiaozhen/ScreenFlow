@@ -1,0 +1,44 @@
+.TH SCREENFLOW 1 "December 2026" "screenflow 0.1.0" "User Commands"
+.SH NAME
+screenflow \- inspect and configure ScreenFlow per-display audio routing
+.SH SYNOPSIS
+.B screenflow
+.RI [ COMMAND ]
+.RI [ OPTIONS ]
+.SH DESCRIPTION
+.B screenflow
+communicates over the session D-Bus with
+.BR screenflowd (1)
+to inspect displays and playback streams, auto-discover HDMI/DisplayPort audio
+mappings, diagnose configuration or card-profile problems, and pause or resume
+routing.
+.SH COMMANDS
+.TP
+.BR status " [" \-\-json ]
+Show daemon health, connected displays, configured outputs, and live stream routing states.
+.TP
+.BR discover " [" \-\-write "] [" \-\-force "] [" "\-\-config \fIPATH\fR" ]
+Match KWin outputs against active PipeWire/PulseAudio sinks and sound-card ports,
+printing a ready-to-use TOML configuration. With
+.BR \-\-write ,
+writes to
+.I ~/.config/screenflow/config.toml
+(refusing to overwrite an existing file unless
+.B \-\-force
+is passed).
+.TP
+.BR doctor " [" \-\-json "] [" "\-\-config \fIPATH\fR" ]
+Run health checks on the configuration file, session D-Bus service, KWin script,
+and configured audio sinks. Exits with status 1 if any error is found.
+.TP
+.B pause
+Pause automatic stream routing without stopping the daemon.
+.TP
+.B resume
+Resume automatic stream routing.
+.SH FILES
+.I ~/.config/screenflow/config.toml
+.SH SEE ALSO
+.BR screenflowd (1),
+.BR screenflow-ui (1),
+.BR pactl (1)

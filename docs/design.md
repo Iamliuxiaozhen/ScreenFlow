@@ -95,8 +95,8 @@ flowchart LR
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M0 | 验证三项假设，抓取真实样本 | 完成 |
-| M1 | `screenflow-core` 与单元测试 | 待做 |
-| M2 | `screenflowd`：KWin 桥、`pactl` 后端、托盘 | 待做 |
-| M3 | `screenflow` CLI：`status` / `discover` / `doctor` | 待做 |
-| M4 | Slint UI | 待做 |
-| M5 | `debian/` 打包与文档 | 待做 |
+| M1 | `screenflow-core` 与单元测试 | 完成 |
+| M2 | `screenflowd`：KWin 桥、`pactl` 后端、托盘 | 完成 |
+| M3 | `screenflow` CLI：`status` / `discover` / `doctor` | 完成 |
+| M4 | Slint UI | 完成 |
+| M5 | `debian/` 打包与文档 | 完成 |

@@ -1,0 +1,34 @@
+# Example ~/.config/screenflow/config.toml
+# Generate a configuration tailored to your hardware with:
+#   screenflow discover --write
+
+version = 1
+
+[general]
+# Multi-window arbitration when one process spans multiple displays:
+#   "focus"    - follow the most recently focused window (with hysteresis)
+#   "priority" - prefer displays bound to a concrete device with the highest priority
+arbitration = "focus"
+focus_hysteresis_ms = 400
+settle_ms = 250
+min_move_interval_ms = 1000
+manual_grace_ms = 5000
+restore_on_exit = true
+
+[[display]]
+id = "HJW|HDMI TO USB|1"
+label = "Capture Card"
+output = { kind = "device", product_name = "HDMI TO USB" }
+priority = 10
+
+[[display]]
+id = "eDP-1"
+label = "Built-in Laptop Display"
+output = { kind = "default" }
+priority = 0
+
+# Optional per-application rules:
+# [[app]]
+# match = { binary = "chrome" }
+# arbitration = "priority"
+# enabled = true

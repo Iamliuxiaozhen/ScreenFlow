@@ -1,0 +1,33 @@
+Source: screenflow
+Section: sound
+Priority: optional
+Maintainer: Oliver Lin <oliver@liuxiaozhen.dev>
+Build-Depends: debhelper-compat (= 13), libfontconfig1-dev, pkgconf
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: screenflow
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, pulseaudio-utils
+Recommends: kwin-wayland | kwin-x11, pipewire-pulse
+Suggests: screenflow-ui
+Description: per-display application audio routing daemon and CLI
+ ScreenFlow watches window positions in KDE Plasma 6 (Wayland) via a thin
+ KWin script and routes individual application PipeWire/PulseAudio playback
+ streams to the audio output device configured for each display, leaving the
+ global default audio device untouched.
+ .
+ This package provides the background daemon (screenflowd), the command-line
+ tool (screenflow), the KWin helper script, and the systemd user service unit.
+
+Package: screenflow-ui
+Section: non-free/sound
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, screenflow (= ${binary:Version})
+Description: graphical settings interface for ScreenFlow
+ ScreenFlow watches window positions in KDE Plasma 6 (Wayland) and routes
+ individual application audio streams according to the display their window
+ occupies.
+ .
+ This package provides the on-demand Slint graphical configuration window
+ (screenflow-ui) and desktop launcher entry.
