@@ -21,7 +21,7 @@ anyhow = "1"
 futures-util = "0.3"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
-slint = { version = "1.18", default-features = false, features = [
+slint = { version = "~1.18.0", default-features = false, features = [
     "std",
     "compat-1-2",
     "backend-winit",
@@ -31,4 +31,4 @@ slint = { version = "1.18", default-features = false, features = [
 ] }
 
 [build-dependencies]
-slint-build = "1.18"
+slint-build = "~1.18.0"

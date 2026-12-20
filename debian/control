@@ -2,8 +2,19 @@ Source: screenflow
 Section: sound
 Priority: optional
 Maintainer: Oliver Lin <oliver@liuxiaozhen.dev>
-Build-Depends: debhelper-compat (= 13), libfontconfig1-dev, pkgconf
+Build-Depends:
+ debhelper-compat (= 13),
+ cargo,
+ rustc,
+ pkgconf,
+ libfontconfig1-dev,
+ libwayland-dev,
+ libx11-dev,
+ libx11-xcb-dev,
+ libxcb1-dev,
+ libxkbcommon-dev
 Standards-Version: 4.7.0
+Homepage: https://github.com/Iamliuxiaozhen/ScreenFlow
 Rules-Requires-Root: no
 
 Package: screenflow
@@ -24,6 +35,7 @@ Package: screenflow-ui
 Section: non-free/sound
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, screenflow (= ${binary:Version})
+Recommends: libxkbcommon0, libwayland-client0 | libx11-6
 Description: graphical settings interface for ScreenFlow
  ScreenFlow watches window positions in KDE Plasma 6 (Wayland) and routes
  individual application audio streams according to the display their window
