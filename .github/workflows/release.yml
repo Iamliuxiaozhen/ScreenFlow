@@ -1,0 +1,88 @@
+name: Build and publish draft release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-release:
+    name: Build Debian packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out tagged revision
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            debhelper-compat \
+            dpkg-dev \
+            pkgconf \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libx11-dev \
+            libx11-xcb-dev \
+            libxcb1-dev \
+            libxkbcommon-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Verify tag matches package version
+        shell: bash
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          package_version="$(dpkg-parsechangelog -S Version)"
+          cargo_version="$(sed -n 's/^version = \"\([^\"]*\)\"/\1/p' Cargo.toml | head -n1)"
+          if [[ "$tag_version" != "$package_version" || "$tag_version" != "$cargo_version" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match Debian ($package_version) and Cargo ($cargo_version) versions."
+            echo "Update debian/changelog and Cargo.toml before creating the release tag."
+            exit 1
+          fi
+
+      - name: Build and test Debian packages
+        run: dpkg-buildpackage -us -uc -b
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          mkdir -p dist
+          shopt -s nullglob
+          packages=(../screenflow_*.deb ../screenflow-ui_*.deb)
+          if (( ${#packages[@]} == 0 )); then
+            echo 'No Debian packages were produced.' >&2
+            exit 1
+          fi
+          cp "${packages[@]}" dist/
+          (cd dist && sha256sum *.deb > SHA256SUMS)
+          ls -lh dist/
+
+      - name: Create draft GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          draft: true
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: dist/*
