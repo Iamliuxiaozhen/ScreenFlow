@@ -15,6 +15,13 @@ min_move_interval_ms = 1000
 manual_grace_ms = 5000
 restore_on_exit = true
 
+[all_speakers]
+# Which active physical outputs are merged into `screenflow_all_speakers`:
+#   "auto"     - automatically merge all active physical output sinks
+#   "selected" - merge only the sinks listed in `sinks`
+mode = "auto"
+# sinks = ["alsa_output.pci-0000_00_1f.3.analog-stereo", "alsa_output.pci-0000_01_00.1.hdmi-stereo"]
+
 [[display]]
 id = "HJW|HDMI TO USB|1"
 label = "Capture Card"

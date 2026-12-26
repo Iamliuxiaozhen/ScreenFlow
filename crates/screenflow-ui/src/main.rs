@@ -6,16 +6,19 @@ mod viewmodel;
 
 use anyhow::{Context, Result};
 use futures_util::StreamExt;
-use screenflow_core::{Arbitration, Config, DaemonState, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE};
+use screenflow_core::{
+    AllSpeakersMode, Arbitration, Config, DaemonState, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use viewmodel::{
-    build_app_rule_views, build_display_views, build_pin_options, build_stream_views,
-    merge_discovered_displays, parse_rule_input, set_display_output, set_display_priority,
-    DisplayView,
+    build_app_rule_views, build_display_views, build_pin_options, build_speaker_device_views,
+    build_stream_views, merge_discovered_displays, parse_rule_input, set_all_speakers_mode,
+    set_display_output, set_display_priority, toggle_speaker_member, DisplayView,
+    SpeakerDeviceView,
 };
 
 slint::include_modules!();
@@ -24,6 +27,7 @@ enum BackendReq {
     Refresh,
     SaveConfig(Config),
     SetPaused(bool),
+    SetAllSpeakers(bool),
 }
 
 enum BackendUpdate {
@@ -43,6 +47,7 @@ struct UiController {
     state: DaemonState,
     config: Config,
     display_views: Vec<DisplayView>,
+    speaker_views: Vec<SpeakerDeviceView>,
     pin_options: Vec<(Option<String>, String)>,
 }
 
@@ -220,6 +225,27 @@ async fn backend_loop(
                             }
                         }
                     }
+                    BackendReq::SetAllSpeakers(enabled) => {
+                        if let Some(ref c) = conn {
+                            if let Err(e) = c
+                                .call_method(
+                                    Some(DBUS_SERVICE),
+                                    DBUS_PATH,
+                                    Some(DBUS_INTERFACE),
+                                    "SetAllSpeakers",
+                                    &(enabled,),
+                                )
+                                .await
+                            {
+                                push(BackendUpdate::Feedback {
+                                    text: format!("切换全部扬声器模式失败: {e}"),
+                                    is_error: true,
+                                });
+                            } else {
+                                push(snapshot_from(conn.as_ref()).await);
+                            }
+                        }
+                    }
                 }
             }
             Some(_) = async {
@@ -240,10 +266,30 @@ async fn backend_loop(
 fn apply_to_window(win: &MainWindow, ctrl: &mut UiController) {
     win.set_daemon_online(ctrl.online);
     win.set_paused(ctrl.state.paused);
+    win.set_all_speakers(ctrl.state.all_speakers);
+    win.set_all_speakers_ready(ctrl.state.all_speakers_ready);
+    win.set_all_speakers_mode_index(match ctrl.config.all_speakers.mode {
+        AllSpeakersMode::Auto => 0,
+        AllSpeakersMode::Selected => 1,
+    });
+    ctrl.speaker_views = build_speaker_device_views(&ctrl.state, &ctrl.config);
+    let speaker_rows: Vec<SpeakerDeviceRow> = ctrl
+        .speaker_views
+        .iter()
+        .map(|s| SpeakerDeviceRow {
+            sink_name: s.sink_name.as_str().into(),
+            label: s.label.as_str().into(),
+            checked: s.checked,
+        })
+        .collect();
+    win.set_speaker_devices(ModelRc::new(VecModel::from(speaker_rows)));
+
     let status = if !ctrl.online {
         "未连接 screenflowd"
     } else if ctrl.state.paused {
         "已暂停自动路由"
+    } else if ctrl.state.all_speakers {
+        "全部扬声器同时输出"
     } else if !ctrl.state.kwin_script_loaded {
         "运行中 (等待 KWin 脚本)"
     } else {
@@ -358,6 +404,7 @@ fn main() -> Result<()> {
         state: DaemonState::default(),
         config: load_local_config(),
         display_views: Vec::new(),
+        speaker_views: Vec::new(),
         pin_options: Vec::new(),
     }));
     apply_to_window(&win, &mut ctrl.lock().expect("controller lock"));
@@ -370,6 +417,55 @@ fn main() -> Result<()> {
         win.on_toggle_paused(move || {
             let next = !ctrl.lock().expect("controller lock").state.paused;
             let _ = tx.send(BackendReq::SetPaused(next));
+        });
+    }
+
+    {
+        let ctrl = Arc::clone(&ctrl);
+        let tx = tx.clone();
+        win.on_toggle_all_speakers(move || {
+            let next = !ctrl.lock().expect("controller lock").state.all_speakers;
+            let _ = tx.send(BackendReq::SetAllSpeakers(next));
+        });
+    }
+
+    {
+        let ctrl = Arc::clone(&ctrl);
+        let tx = tx.clone();
+        let weak = win.as_weak();
+        win.on_all_speakers_mode_changed(move |mode_idx| {
+            let mut guard = ctrl.lock().expect("controller lock");
+            let mode = if mode_idx == 1 {
+                AllSpeakersMode::Selected
+            } else {
+                AllSpeakersMode::Auto
+            };
+            let state = guard.state.clone();
+            set_all_speakers_mode(&mut guard.config, &state, mode);
+            let cfg = guard.config.clone();
+            if let Some(w) = weak.upgrade() {
+                apply_to_window(&w, &mut guard);
+            }
+            let _ = tx.send(BackendReq::SaveConfig(cfg));
+        });
+    }
+
+    {
+        let ctrl = Arc::clone(&ctrl);
+        let tx = tx.clone();
+        let weak = win.as_weak();
+        win.on_speaker_device_toggled(move |row, checked| {
+            let mut guard = ctrl.lock().expect("controller lock");
+            let Some(dev) = guard.speaker_views.get(row as usize).cloned() else {
+                return;
+            };
+            let state = guard.state.clone();
+            toggle_speaker_member(&mut guard.config, &state, &dev.sink_name, checked);
+            let cfg = guard.config.clone();
+            if let Some(w) = weak.upgrade() {
+                apply_to_window(&w, &mut guard);
+            }
+            let _ = tx.send(BackendReq::SaveConfig(cfg));
         });
     }
 

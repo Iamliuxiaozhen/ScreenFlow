@@ -1,7 +1,7 @@
 //! Pure view-model transformations between [`DaemonState`] / [`Config`] and the Slint UI rows.
 
-use screenflow_core::config::{AppMatch, AppRule, DisplayCfg};
-use screenflow_core::sinks::resolve_sink;
+use screenflow_core::config::{AllSpeakersMode, AppMatch, AppRule, DisplayCfg};
+use screenflow_core::sinks::{eligible_speaker_sinks, resolve_sink, ALL_SPEAKERS_SINK};
 use screenflow_core::{
     build_discovery, Arbitration, Config, DaemonState, DeviceMatch, Display, OutputCfg, RouteState,
     Sink,
@@ -44,6 +44,13 @@ pub struct AppRuleView {
     pub pin_index: i32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpeakerDeviceView {
+    pub sink_name: String,
+    pub label: String,
+    pub checked: bool,
+}
+
 pub fn sink_label(sink: &Sink) -> String {
     let primary = sink
         .product_name
@@ -82,6 +89,10 @@ pub fn build_choices_for_display(
     current: &OutputCfg,
     sinks: &[Sink],
 ) -> (Vec<DisplayChoice>, usize) {
+    let visible_sinks: Vec<&Sink> = sinks
+        .iter()
+        .filter(|s| s.name != ALL_SPEAKERS_SINK)
+        .collect();
     let mut choices = vec![
         DisplayChoice {
             label: "不改变 (忽略此屏)".into(),
@@ -91,8 +102,12 @@ pub fn build_choices_for_display(
             label: "系统默认输出".into(),
             output: OutputCfg::Default,
         },
+        DisplayChoice {
+            label: "全部扬声器 (同时输出)".into(),
+            output: OutputCfg::All,
+        },
     ];
-    for s in sinks {
+    for s in &visible_sinks {
         choices.push(DisplayChoice {
             label: sink_label(s),
             output: OutputCfg::Device(sink_to_device_match(s)),
@@ -102,12 +117,13 @@ pub fn build_choices_for_display(
     let selected = match current {
         OutputCfg::Keep => 0,
         OutputCfg::Default => 1,
+        OutputCfg::All => 2,
         OutputCfg::Device(m) => {
             if let Some(hit) = resolve_sink(m, sinks) {
-                sinks
+                visible_sinks
                     .iter()
                     .position(|s| s.name == hit.name)
-                    .map(|idx| idx + 2)
+                    .map(|idx| idx + 3)
                     .unwrap_or(0)
             } else {
                 let missing_name = m
@@ -152,7 +168,7 @@ pub fn build_display_views(state: &DaemonState, cfg: &Config) -> Vec<DisplayView
         let output = cfg.output_for(&d.key);
         let priority = cfg.priority_of(&d.key);
         let (choices, selected_index) = build_choices_for_display(&output, &state.audio.sinks);
-        let is_device = matches!(output, OutputCfg::Device(_));
+        let is_device = matches!(output, OutputCfg::Device(_) | OutputCfg::All);
 
         let friendly = dc
             .and_then(|c| c.label.as_deref())
@@ -203,7 +219,7 @@ pub fn build_display_views(state: &DaemonState, cfg: &Config) -> Vec<DisplayView
             continue;
         }
         let (choices, selected_index) = build_choices_for_display(&dc.output, &state.audio.sinks);
-        let is_device = matches!(dc.output, OutputCfg::Device(_));
+        let is_device = matches!(dc.output, OutputCfg::Device(_) | OutputCfg::All);
         let title = dc.label.clone().unwrap_or_else(|| dc.id.clone());
         out.push(DisplayView {
             id: dc.id.clone(),
@@ -324,6 +340,7 @@ pub fn build_stream_views(state: &DaemonState) -> Vec<StreamView> {
                 RouteState::Throttled => ("防抖冷却中".into(), 2),
                 RouteState::InFlight => ("迁移执行中".into(), 1),
                 RouteState::Paused => ("已暂停".into(), 2),
+                RouteState::AllSpeakers => ("全部扬声器".into(), 1),
                 RouteState::NoSink(s) => (format!("缺少 sink: {s}"), 3),
             };
             StreamView {
@@ -392,14 +409,14 @@ pub fn set_display_output(
     output: OutputCfg,
 ) {
     if let Some(existing) = cfg.displays.iter_mut().find(|d| d.id == display_id) {
-        let was_device = matches!(existing.output, OutputCfg::Device(_));
-        let now_device = matches!(output, OutputCfg::Device(_));
+        let was_device = matches!(existing.output, OutputCfg::Device(_) | OutputCfg::All);
+        let now_device = matches!(output, OutputCfg::Device(_) | OutputCfg::All);
         existing.output = output;
         if !was_device && now_device && existing.priority == 0 {
             existing.priority = 10;
         }
     } else {
-        let priority = if matches!(output, OutputCfg::Device(_)) {
+        let priority = if matches!(output, OutputCfg::Device(_) | OutputCfg::All) {
             10
         } else {
             0
@@ -468,6 +485,55 @@ pub fn parse_rule_input(raw: &str) -> Option<AppRule> {
     })
 }
 
+pub fn build_speaker_device_views(state: &DaemonState, cfg: &Config) -> Vec<SpeakerDeviceView> {
+    eligible_speaker_sinks(&state.audio.sinks)
+        .into_iter()
+        .map(|s| {
+            let checked = match cfg.all_speakers.mode {
+                AllSpeakersMode::Auto => true,
+                AllSpeakersMode::Selected => cfg.all_speakers.sinks.iter().any(|x| x == &s.name),
+            };
+            SpeakerDeviceView {
+                sink_name: s.name.clone(),
+                label: sink_label(s),
+                checked,
+            }
+        })
+        .collect()
+}
+
+pub fn set_all_speakers_mode(cfg: &mut Config, state: &DaemonState, mode: AllSpeakersMode) {
+    cfg.all_speakers.mode = mode;
+    if mode == AllSpeakersMode::Selected && cfg.all_speakers.sinks.is_empty() {
+        cfg.all_speakers.sinks = eligible_speaker_sinks(&state.audio.sinks)
+            .into_iter()
+            .map(|s| s.name.clone())
+            .collect();
+    }
+}
+
+pub fn toggle_speaker_member(
+    cfg: &mut Config,
+    state: &DaemonState,
+    sink_name: &str,
+    checked: bool,
+) {
+    if cfg.all_speakers.mode == AllSpeakersMode::Auto {
+        cfg.all_speakers.mode = AllSpeakersMode::Selected;
+        cfg.all_speakers.sinks = eligible_speaker_sinks(&state.audio.sinks)
+            .into_iter()
+            .map(|s| s.name.clone())
+            .collect();
+    }
+    if checked {
+        if !cfg.all_speakers.sinks.iter().any(|x| x == sink_name) {
+            cfg.all_speakers.sinks.push(sink_name.to_string());
+        }
+    } else {
+        cfg.all_speakers.sinks.retain(|x| x != sink_name);
+    }
+}
+
 pub fn merge_discovered_displays(cfg: &mut Config, state: &DaemonState) {
     let disc = build_discovery(&state.displays, &state.audio);
     for d in disc.config.displays {
@@ -492,6 +558,8 @@ mod tests {
     fn sorts_displays_left_to_right_and_preserves_missing_sink_choice() {
         let state = DaemonState {
             paused: false,
+            all_speakers: false,
+            all_speakers_ready: false,
             kwin_script_loaded: true,
             config_path: "/tmp/c.toml".into(),
             displays: vec![

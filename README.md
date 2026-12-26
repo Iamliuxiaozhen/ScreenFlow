@@ -9,6 +9,7 @@ Drag an application window onto a specific monitor (such as an HDMI capture card
 ## Features
 
 - **Per-Application Stream Routing**: Moves individual PipeWire/PulseAudio playback streams (`pactl move-sink-input`), leaving system notifications and apps on other monitors on your default speakers/headphones.
+- **Simultaneous All-Speakers Output**: Toggle a global **Use All Speakers** switch (tray, UI, or `screenflow all-speakers`) or bind any individual display to `output = { kind = "all" }`. Dynamically manages a PipeWire `module-combine-sink` (`screenflow_all_speakers`) on demand, adapts to hot-plugged devices, supports custom device selection, and cleans up automatically on disable or exit.
 - **Parent-Process Tree Matching**: Automatically walks `/proc/<pid>/stat` PPID chains so multi-process apps (such as Chromium/Electron `AudioService` utility child processes) match their main window PID reliably.
 - **Two Multi-Window Arbitration Strategies** (selectable globally and per-app):
   - **A (`focus`)**: Follows the most recently focused window of the application, with configurable focus hysteresis (`focus_hysteresis_ms`, default `400 ms`) so quick `Alt+Tab` glances don't bounce audio back and forth.
@@ -54,6 +55,7 @@ screenflow discover --write    # Save discovered configuration (~/.config/screen
 screenflow doctor              # Diagnose KWin script, sinks, and sound-card profiles
 screenflow pause               # Temporarily pause automatic routing
 screenflow resume              # Resume automatic routing
+screenflow all-speakers [on|off|toggle]  # Simultaneous output to all speakers
 ```
 
 ---
@@ -99,6 +101,7 @@ enabled = true
 |---|---|
 | `keep` | Do not modify the application's audio output when its window is on this display |
 | `default` | Route the application's audio stream back to the current system default sink |
+| `all` | Route to the dynamically managed `screenflow_all_speakers` combined sink |
 | `device` | Route to the sink matching `product_name` (or `sink_name`), resolved live on every move |
 
 ---

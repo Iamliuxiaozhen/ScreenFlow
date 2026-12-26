@@ -8,11 +8,13 @@ use tokio::sync::mpsc::UnboundedSender;
 #[derive(Clone, Debug)]
 pub enum TrayAction {
     SetPaused(bool),
+    SetAllSpeakers(bool),
     Quit,
 }
 
 pub struct ScreenFlowTray {
     pub paused: bool,
+    pub all_speakers: bool,
     pub status_line: String,
     pub last_move: Option<String>,
     pub tx: UnboundedSender<TrayAction>,
@@ -135,6 +137,19 @@ impl Tray for ScreenFlowTray {
         items.push(MenuItem::Separator);
         items.push(
             CheckmarkItem {
+                label: "Use All Speakers".into(),
+                checked: self.all_speakers,
+                activate: Box::new(|this: &mut Self| {
+                    let next = !this.all_speakers;
+                    this.all_speakers = next;
+                    let _ = this.tx.send(TrayAction::SetAllSpeakers(next));
+                }),
+                ..Default::default()
+            }
+            .into(),
+        );
+        items.push(
+            CheckmarkItem {
                 label: "Pause Routing".into(),
                 checked: self.paused,
                 activate: Box::new(|this: &mut Self| {
@@ -176,6 +191,7 @@ pub type TrayHandle = ksni::Handle<ScreenFlowTray>;
 pub async fn spawn(tx: UnboundedSender<TrayAction>) -> Option<TrayHandle> {
     let tray = ScreenFlowTray {
         paused: false,
+        all_speakers: false,
         status_line: "ScreenFlow: Running".into(),
         last_move: None,
         tx,

@@ -1,7 +1,9 @@
 //! Audio backend built on the `pactl` command line tool (PipeWire's PulseAudio layer).
 
 use anyhow::{bail, Context, Result};
-use screenflow_core::{Audio, CardPort, Sink, Stream};
+use screenflow_core::{
+    select_combine_slaves, AllSpeakersCfg, Audio, CardPort, Sink, Stream, ALL_SPEAKERS_SINK,
+};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -163,6 +165,214 @@ pub async fn move_stream(stream: u32, sink: &str) -> Result<()> {
         .map(|_| ())
 }
 
+pub async fn set_default_sink(sink: &str) -> Result<()> {
+    run(&["set-default-sink", sink]).await.map(|_| ())
+}
+
+pub async fn load_combine_sink(
+    sink_name: &str,
+    description: &str,
+    slaves: &[String],
+) -> Result<u32> {
+    let sink_arg = format!("sink_name={sink_name}");
+    let slaves_arg = format!("slaves={}", slaves.join(","));
+    let props_arg = format!("sink_properties=device.description=\"{description}\"");
+    let out = run(&[
+        "load-module",
+        "module-combine-sink",
+        &sink_arg,
+        &slaves_arg,
+        &props_arg,
+    ])
+    .await?;
+    out.trim()
+        .parse::<u32>()
+        .with_context(|| format!("parse module id from pactl output: {:?}", out.trim()))
+}
+
+pub async fn unload_module(module_id: u32) -> Result<()> {
+    run(&["unload-module", &module_id.to_string()])
+        .await
+        .map(|_| ())
+}
+
+pub fn parse_combine_modules(modules_json: &str, sink_name: &str) -> Result<Vec<u32>> {
+    let modules: Vec<Value> = serde_json::from_str(modules_json).context("modules json")?;
+    let needle = format!("sink_name={sink_name}");
+    let mut ids = Vec::new();
+    for m in modules {
+        if m["name"].as_str() != Some("module-combine-sink") {
+            continue;
+        }
+        let arg = m["argument"].as_str().unwrap_or_default();
+        if arg.contains(&needle) {
+            if let Some(id) = m["index"].as_u64() {
+                ids.push(id as u32);
+            }
+        }
+    }
+    Ok(ids)
+}
+
+pub async fn find_combine_modules(sink_name: &str) -> Result<Vec<u32>> {
+    let out = run(&["-f", "json", "list", "modules"]).await?;
+    parse_combine_modules(&out, sink_name)
+}
+
+/// Manages the lifecycle of ScreenFlow's `module-combine-sink` ("all speakers") virtual sink
+/// and temporary default-sink switching when global all-speakers mode is enabled.
+#[derive(Debug, Default)]
+pub struct CombineManager {
+    module_id: Option<u32>,
+    active_slaves: Vec<String>,
+    saved_default_sink: Option<String>,
+}
+
+impl CombineManager {
+    pub fn is_ready(&self, audio: &Audio) -> bool {
+        self.module_id.is_some() || audio.sinks.iter().any(|s| s.name == ALL_SPEAKERS_SINK)
+    }
+
+    /// Reconciles the live PulseAudio/PipeWire server state with whether the combined sink
+    /// is needed (`needed`) and whether global all-speakers mode is active (`global_mode`).
+    /// Returns `true` if any server-side mutation occurred and a fresh snapshot should be taken.
+    pub async fn reconcile(
+        &mut self,
+        needed: bool,
+        global_mode: bool,
+        audio: &Audio,
+        cfg: &AllSpeakersCfg,
+    ) -> bool {
+        let mut changed = false;
+
+        if !needed {
+            changed |= self.restore_default_sink(audio).await;
+            changed |= self.unload_all(audio).await;
+            return changed;
+        }
+
+        let slaves = select_combine_slaves(&audio.sinks, cfg);
+        if slaves.is_empty() {
+            if self.module_id.is_some() || audio.sinks.iter().any(|s| s.name == ALL_SPEAKERS_SINK) {
+                changed |= self.restore_default_sink(audio).await;
+                changed |= self.unload_all(audio).await;
+            }
+            return changed;
+        }
+
+        let sink_present = audio.sinks.iter().any(|s| s.name == ALL_SPEAKERS_SINK);
+        if !sink_present || self.module_id.is_none() || self.active_slaves != slaves {
+            // Preserve the original physical default sink before replacing the combined module.
+            if global_mode && self.saved_default_sink.is_none() {
+                if let Some(ref def) = audio.default_sink {
+                    if def != ALL_SPEAKERS_SINK {
+                        self.saved_default_sink = Some(def.clone());
+                    }
+                }
+            }
+            changed |= self.unload_all(audio).await;
+            match load_combine_sink(ALL_SPEAKERS_SINK, "ScreenFlow All Speakers", &slaves).await {
+                Ok(id) => {
+                    crate::log::info(&format!(
+                        "loaded {ALL_SPEAKERS_SINK} (module #{id}) with {} speaker(s)",
+                        slaves.len()
+                    ));
+                    self.module_id = Some(id);
+                    self.active_slaves = slaves;
+                    changed = true;
+                }
+                Err(e) => {
+                    crate::log::warn(&format!("failed to load {ALL_SPEAKERS_SINK}: {e}"));
+                    return changed;
+                }
+            }
+        }
+
+        if global_mode {
+            if self.saved_default_sink.is_none() {
+                if let Some(ref def) = audio.default_sink {
+                    if def != ALL_SPEAKERS_SINK {
+                        self.saved_default_sink = Some(def.clone());
+                    }
+                }
+            }
+            if audio.default_sink.as_deref() != Some(ALL_SPEAKERS_SINK) {
+                match set_default_sink(ALL_SPEAKERS_SINK).await {
+                    Ok(()) => changed = true,
+                    Err(e) => crate::log::warn(&format!(
+                        "failed to set default sink to {ALL_SPEAKERS_SINK}: {e}"
+                    )),
+                }
+            }
+        } else {
+            changed |= self.restore_default_sink(audio).await;
+        }
+
+        changed
+    }
+
+    pub async fn shutdown(&mut self, audio: &Audio) {
+        let _ = self
+            .reconcile(false, false, audio, &AllSpeakersCfg::default())
+            .await;
+    }
+
+    async fn restore_default_sink(&mut self, audio: &Audio) -> bool {
+        let Some(prev) = self.saved_default_sink.take() else {
+            return false;
+        };
+        if audio.default_sink.as_deref() == Some(prev.as_str()) {
+            return false;
+        }
+        if !audio.sinks.iter().any(|s| s.name == prev) {
+            return false;
+        }
+        match set_default_sink(&prev).await {
+            Ok(()) => {
+                crate::log::info(&format!("restored default sink to {prev}"));
+                true
+            }
+            Err(e) => {
+                crate::log::warn(&format!("failed to restore default sink to {prev}: {e}"));
+                false
+            }
+        }
+    }
+
+    async fn unload_all(&mut self, audio: &Audio) -> bool {
+        let mut ids = Vec::new();
+        if let Some(id) = self.module_id.take() {
+            ids.push(id);
+        }
+        let has_sink = audio.sinks.iter().any(|s| s.name == ALL_SPEAKERS_SINK);
+        if has_sink || !ids.is_empty() {
+            if let Ok(found) = find_combine_modules(ALL_SPEAKERS_SINK).await {
+                for id in found {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+        }
+        self.active_slaves.clear();
+        let mut unloaded = false;
+        for id in ids {
+            match unload_module(id).await {
+                Ok(()) => {
+                    crate::log::info(&format!("unloaded {ALL_SPEAKERS_SINK} (module #{id})"));
+                    unloaded = true;
+                }
+                Err(e) => {
+                    crate::log::warn(&format!(
+                        "failed to unload {ALL_SPEAKERS_SINK} (module #{id}): {e}"
+                    ));
+                }
+            }
+        }
+        unloaded
+    }
+}
+
 /// Runs `pactl subscribe` forever and calls `notify` for every relevant event.
 /// Restarts with a back-off if the process dies (for example when PipeWire restarts).
 pub async fn watch(notify: UnboundedSender<()>) {
@@ -281,5 +491,18 @@ mod tests {
         assert!(is_relevant_event("Event 'change' on server #1"));
         assert!(!is_relevant_event("Event 'change' on source #3"));
         assert!(!is_relevant_event("Event 'new' on client #97"));
+    }
+
+    #[test]
+    fn parses_combine_sink_modules() {
+        let json = r#"[
+            {"index": 12, "name": "module-always-sink", "argument": ""},
+            {"index": 42, "name": "module-combine-sink", "argument": "sink_name=screenflow_all_speakers slaves=a,b"},
+            {"index": 55, "name": "module-combine-sink", "argument": "sink_name=other_combined slaves=a,b"}
+        ]"#;
+        assert_eq!(
+            parse_combine_modules(json, ALL_SPEAKERS_SINK).unwrap(),
+            vec![42]
+        );
     }
 }
