@@ -20,6 +20,10 @@ pub struct MoveRecord {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonState {
     pub paused: bool,
+    #[serde(default)]
+    pub all_speakers: bool,
+    #[serde(default)]
+    pub all_speakers_ready: bool,
     pub kwin_script_loaded: bool,
     pub config_path: String,
     pub displays: Vec<Display>,

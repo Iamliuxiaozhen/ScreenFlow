@@ -13,6 +13,7 @@ pub enum DaemonCmd {
     Engine(Event),
     SetConfig(Config),
     SetPaused(bool),
+    SetAllSpeakers(bool),
     Quit,
 }
 
@@ -106,6 +107,10 @@ impl DaemonIpc {
 
     fn set_paused(&self, paused: bool) {
         let _ = self.tx.send(DaemonCmd::SetPaused(paused));
+    }
+
+    fn set_all_speakers(&self, enabled: bool) {
+        let _ = self.tx.send(DaemonCmd::SetAllSpeakers(enabled));
     }
 
     #[zbus(signal)]

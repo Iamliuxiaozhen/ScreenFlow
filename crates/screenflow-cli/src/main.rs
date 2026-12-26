@@ -23,8 +23,18 @@ enum Cmd {
     },
     Pause,
     Resume,
+    AllSpeakers {
+        action: AllSpeakersAction,
+    },
     Help,
     Version,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AllSpeakersAction {
+    On,
+    Off,
+    Toggle,
 }
 
 const USAGE: &str = "\
@@ -36,6 +46,7 @@ Commands:
   doctor [--json] [--config P]             Diagnose daemon, KWin script, and sink/profile health
   pause                                    Temporarily pause automatic audio routing
   resume                                   Resume automatic audio routing
+  all-speakers [on|off|toggle]             Enable, disable, or toggle simultaneous output to all speakers
 
 Options:
   -h, --help                               Print help
@@ -100,6 +111,18 @@ fn parse_cli<I: IntoIterator<Item = String>>(args: I) -> Result<Cmd> {
         }
         "pause" => Ok(Cmd::Pause),
         "resume" => Ok(Cmd::Resume),
+        "all-speakers" => {
+            let action = match it.next().as_deref() {
+                None | Some("toggle") => AllSpeakersAction::Toggle,
+                Some("on") | Some("enable") | Some("true") => AllSpeakersAction::On,
+                Some("off") | Some("disable") | Some("false") => AllSpeakersAction::Off,
+                Some("-h") | Some("--help") => return Ok(Cmd::Help),
+                Some(other) => bail!(
+                    "unknown argument for all-speakers: '{other}' (expected on, off, or toggle)"
+                ),
+            };
+            Ok(Cmd::AllSpeakers { action })
+        }
         other => bail!("unknown command '{other}'\n\n{USAGE}"),
     }
 }
@@ -129,6 +152,7 @@ fn format_output_cfg(o: &OutputCfg) -> String {
     match o {
         OutputCfg::Keep => "keep (do not change)".into(),
         OutputCfg::Default => "system default".into(),
+        OutputCfg::All => "all speakers (combined)".into(),
         OutputCfg::Device(m) => {
             if let Some(p) = &m.product_name {
                 format!("device (product_name = \"{p}\")")
@@ -153,22 +177,45 @@ fn format_route_state(s: &RouteState) -> String {
         RouteState::Throttled => "throttled (min move interval)".into(),
         RouteState::InFlight => "move in flight".into(),
         RouteState::Paused => "paused".into(),
+        RouteState::AllSpeakers => "all speakers (combined)".into(),
     }
 }
 
 fn render_status(state: &DaemonState, cfg: &Config) -> String {
     let mut out = String::new();
-    let mode = if state.paused { "PAUSED" } else { "RUNNING" };
+    let mode = if state.paused {
+        "PAUSED"
+    } else if state.all_speakers {
+        "ALL SPEAKERS"
+    } else {
+        "RUNNING"
+    };
     let kwin = if state.kwin_script_loaded {
         "loaded"
     } else {
         "NOT loaded"
     };
+    let all_spk = if state.all_speakers {
+        if state.all_speakers_ready {
+            "ON (combined sink active)"
+        } else {
+            "ON (combined sink unavailable)"
+        }
+    } else if cfg.uses_all_speakers_output() {
+        if state.all_speakers_ready {
+            "PER-DISPLAY (combined sink active)"
+        } else {
+            "PER-DISPLAY (combined sink unavailable)"
+        }
+    } else {
+        "OFF"
+    };
     out.push_str(&format!(
-        "Daemon:      {mode} (KWin script: {kwin})\n\
-         Config:      {}\n\
-         Arbitration: {:?} (focus hysteresis: {} ms, settle: {} ms, grace: {} ms)\n\
-         Default:     {}\n",
+        "Daemon:       {mode} (KWin script: {kwin})\n\
+         All speakers: {all_spk}\n\
+         Config:       {}\n\
+         Arbitration:  {:?} (focus hysteresis: {} ms, settle: {} ms, grace: {} ms)\n\
+         Default:      {}\n",
         state.config_path,
         cfg.general.arbitration,
         cfg.general.focus_hysteresis_ms,
@@ -451,6 +498,37 @@ async fn main() -> Result<()> {
             );
             Ok(())
         }
+        Cmd::AllSpeakers { action } => {
+            let conn = connect().await?;
+            let enabled = match action {
+                AllSpeakersAction::On => true,
+                AllSpeakersAction::Off => false,
+                AllSpeakersAction::Toggle => {
+                    let state_raw = call_str(&conn, "GetState").await?;
+                    let state: DaemonState =
+                        serde_json::from_str(&state_raw).context("parse DaemonState")?;
+                    !state.all_speakers
+                }
+            };
+            conn.call_method(
+                Some(DBUS_SERVICE),
+                DBUS_PATH,
+                Some(DBUS_INTERFACE),
+                "SetAllSpeakers",
+                &(enabled,),
+            )
+            .await
+            .context("call SetAllSpeakers")?;
+            println!(
+                "{}",
+                if enabled {
+                    "All-speakers mode enabled."
+                } else {
+                    "All-speakers mode disabled."
+                }
+            );
+            Ok(())
+        }
     }
 }
 
@@ -494,6 +572,25 @@ mod tests {
         );
         assert_eq!(parse_cli(s(&["pause"])).unwrap(), Cmd::Pause);
         assert_eq!(parse_cli(s(&["resume"])).unwrap(), Cmd::Resume);
+        assert_eq!(
+            parse_cli(s(&["all-speakers"])).unwrap(),
+            Cmd::AllSpeakers {
+                action: AllSpeakersAction::Toggle
+            }
+        );
+        assert_eq!(
+            parse_cli(s(&["all-speakers", "on"])).unwrap(),
+            Cmd::AllSpeakers {
+                action: AllSpeakersAction::On
+            }
+        );
+        assert_eq!(
+            parse_cli(s(&["all-speakers", "off"])).unwrap(),
+            Cmd::AllSpeakers {
+                action: AllSpeakersAction::Off
+            }
+        );
+        assert!(parse_cli(s(&["all-speakers", "bogus"])).is_err());
         assert_eq!(parse_cli(s(&["--help"])).unwrap(), Cmd::Help);
         assert_eq!(parse_cli(s(&["-V"])).unwrap(), Cmd::Version);
         assert!(parse_cli(s(&["bogus"])).is_err());
@@ -537,6 +634,8 @@ mod tests {
 
         let state = DaemonState {
             paused: false,
+            all_speakers: false,
+            all_speakers_ready: false,
             kwin_script_loaded: true,
             config_path: "/home/user/.config/screenflow/config.toml".into(),
             displays: vec![disp],

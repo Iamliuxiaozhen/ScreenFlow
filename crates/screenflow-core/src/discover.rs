@@ -407,6 +407,8 @@ mod tests {
         // Now simulate the card having switched to hdmi-stereo-extra1 so HDMI TO USB sink vanished!
         let state = DaemonState {
             paused: false,
+            all_speakers: false,
+            all_speakers_ready: false,
             kwin_script_loaded: true,
             config_path: "/tmp/config.toml".into(),
             displays,

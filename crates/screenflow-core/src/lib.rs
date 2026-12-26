@@ -16,10 +16,15 @@ pub mod matcher;
 pub mod model;
 pub mod sinks;
 
-pub use config::{Arbitration, Config, ConfigError, DeviceMatch, OutputCfg};
+pub use config::{
+    AllSpeakersCfg, AllSpeakersMode, Arbitration, Config, ConfigError, DeviceMatch, OutputCfg,
+};
 pub use discover::{
     build_discovery, diagnose, DiscoveredDisplay, DiscoveryResult, DoctorFinding, Severity,
 };
 pub use engine::{Action, Engine, Event, RouteState, StreamReport};
 pub use ipc::{DaemonState, MoveRecord, DBUS_INTERFACE, DBUS_PATH, DBUS_SERVICE};
 pub use model::{Audio, CardPort, Display, DisplayKey, Ms, Sink, Stream, Window};
+pub use sinks::{
+    eligible_speaker_sinks, is_excluded_from_all_speakers, select_combine_slaves, ALL_SPEAKERS_SINK,
+};

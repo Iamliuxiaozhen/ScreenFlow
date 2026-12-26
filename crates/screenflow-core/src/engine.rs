@@ -7,7 +7,7 @@ use crate::arbiter::{self, Hold, View};
 use crate::config::{Arbitration, Config, DeviceMatch, OutputCfg};
 use crate::matcher::{self, ProcTree};
 use crate::model::{Audio, Display, DisplayKey, Ms, Stream, Window};
-use crate::sinks::resolve_sink;
+use crate::sinks::{resolve_sink, ALL_SPEAKERS_SINK};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -29,6 +29,7 @@ pub enum Event {
     Audio(Audio),
     Config(Config),
     Paused(bool),
+    AllSpeakers(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +61,8 @@ pub enum RouteState {
     /// A move was just issued and is not visible yet.
     InFlight,
     Paused,
+    /// Global "all speakers" mode is active and the stream is on the combined sink.
+    AllSpeakers,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +91,7 @@ pub struct Engine {
     active: HashMap<String, Ms>,
     audio: Option<Audio>,
     paused: bool,
+    all_speakers: bool,
     holds: HashMap<i32, Hold>,
     managed: HashMap<u32, Managed>,
     manual_until: HashMap<u32, Ms>,
@@ -104,6 +108,7 @@ impl Engine {
             active: HashMap::new(),
             audio: None,
             paused: false,
+            all_speakers: false,
             holds: HashMap::new(),
             managed: HashMap::new(),
             manual_until: HashMap::new(),
@@ -126,6 +131,13 @@ impl Engine {
     }
     pub fn is_paused(&self) -> bool {
         self.paused
+    }
+    pub fn is_all_speakers(&self) -> bool {
+        self.all_speakers
+    }
+    /// True when the daemon should keep the combined "all speakers" sink loaded.
+    pub fn needs_all_speakers_sink(&self) -> bool {
+        self.all_speakers || self.cfg.uses_all_speakers_output()
     }
 
     /// When [`tick`](Self::tick) needs to be called next, if at all.
@@ -174,6 +186,14 @@ impl Engine {
             }
             Event::Paused(p) => {
                 self.paused = p;
+                self.touch(now);
+            }
+            Event::AllSpeakers(on) => {
+                if self.all_speakers != on {
+                    self.all_speakers = on;
+                    self.manual_until.clear();
+                    self.managed.clear();
+                }
                 self.touch(now);
             }
         }
@@ -302,6 +322,9 @@ impl Engine {
             rep.state = RouteState::Paused;
             return (None, rep);
         }
+        if self.all_speakers {
+            return self.route_all_speakers(s, audio, now, wake, rep);
+        }
         let Some((gpid, _)) = matcher::match_stream(s, all_windows, tree) else {
             return (None, rep);
         };
@@ -368,6 +391,14 @@ impl Engine {
                     return (None, rep);
                 }
             },
+            OutputCfg::All => {
+                if audio.sinks.iter().any(|k| k.name == ALL_SPEAKERS_SINK) {
+                    ALL_SPEAKERS_SINK.to_string()
+                } else {
+                    rep.state = RouteState::NoSink("all speakers sink not ready".into());
+                    return (None, rep);
+                }
+            }
             OutputCfg::Device(m) => match resolve_sink(&m, &audio.sinks) {
                 Some(k) => k.name.clone(),
                 None => {
@@ -434,6 +465,66 @@ impl Engine {
         );
         rep.state = RouteState::Moved;
         let reason = format!("{} -> {} ({})", rep.app, desired, target);
+        (
+            Some(Action::Move {
+                stream: s.id,
+                sink: desired,
+                reason,
+            }),
+            rep,
+        )
+    }
+
+    fn route_all_speakers(
+        &mut self,
+        s: &Stream,
+        audio: &Audio,
+        now: Ms,
+        wake: &mut Option<Ms>,
+        mut rep: StreamReport,
+    ) -> (Option<Action>, StreamReport) {
+        let mut bump = |t: Ms| *wake = Some(wake.map_or(t, |w| w.min(t)));
+        if !audio.sinks.iter().any(|k| k.name == ALL_SPEAKERS_SINK) {
+            rep.state = RouteState::NoSink("all speakers sink not ready".into());
+            return (None, rep);
+        }
+        let desired = ALL_SPEAKERS_SINK.to_string();
+        rep.wanted_sink = Some(desired.clone());
+
+        if s.sink == desired {
+            let e = self.managed.entry(s.id).or_insert(Managed {
+                sink: desired.clone(),
+                moved_at: None,
+                prev: None,
+            });
+            e.sink = desired;
+            e.prev = None;
+            rep.state = RouteState::AllSpeakers;
+            return (None, rep);
+        }
+
+        if let Some(m) = self.managed.get(&s.id) {
+            let in_flight = m.sink == desired
+                && m.prev.as_deref() == Some(s.sink.as_str())
+                && m.moved_at
+                    .is_some_and(|t| now < t.saturating_add(IN_FLIGHT_MS));
+            if in_flight {
+                rep.state = RouteState::InFlight;
+                bump(m.moved_at.unwrap_or(now).saturating_add(IN_FLIGHT_MS));
+                return (None, rep);
+            }
+        }
+
+        self.managed.insert(
+            s.id,
+            Managed {
+                sink: desired.clone(),
+                moved_at: Some(now),
+                prev: Some(s.sink.clone()),
+            },
+        );
+        rep.state = RouteState::Moved;
+        let reason = format!("{} -> {} (all speakers)", rep.app, desired);
         (
             Some(Action::Move {
                 stream: s.id,
@@ -1042,5 +1133,94 @@ mod tests {
         });
         e.handle(Event::Config(c), 10);
         assert_eq!(strip(e.tick(10, &no_tree())), mv(1, HDMI));
+    }
+
+    fn audio_with_all(streams: Vec<Stream>) -> Audio {
+        let mut a = audio(streams, true);
+        a.sinks.push(Sink {
+            name: ALL_SPEAKERS_SINK.into(),
+            description: "ScreenFlow All Speakers".into(),
+            nick: "ScreenFlow All Speakers".into(),
+            product_name: None,
+        });
+        a
+    }
+
+    #[test]
+    fn global_all_speakers_routes_all_streams_and_restores_on_off() {
+        let mut e = Engine::new(cfg());
+        resync(&mut e, vec![win("w1", 100, CAP)], 0);
+        // Stream 1 has a window on CAP; stream 2 has no window at all.
+        e.handle(
+            Event::Audio(audio_with_all(vec![
+                st(1, 100, "mpv", HDMI),
+                st(2, 999, "daemon-sfx", ANALOG),
+            ])),
+            0,
+        );
+        e.handle(Event::AllSpeakers(true), 10);
+        assert!(e.needs_all_speakers_sink());
+        let acts = strip(e.tick(10, &no_tree()));
+        assert_eq!(
+            acts,
+            vec![
+                Action::Move {
+                    stream: 1,
+                    sink: ALL_SPEAKERS_SINK.into(),
+                    reason: String::new(),
+                },
+                Action::Move {
+                    stream: 2,
+                    sink: ALL_SPEAKERS_SINK.into(),
+                    reason: String::new(),
+                },
+            ]
+        );
+
+        // Once streams arrive on the combined sink, they report RouteState::AllSpeakers.
+        e.handle(
+            Event::Audio(audio_with_all(vec![
+                st(1, 100, "mpv", ALL_SPEAKERS_SINK),
+                st(2, 999, "daemon-sfx", ALL_SPEAKERS_SINK),
+            ])),
+            20,
+        );
+        assert!(e.tick(20, &no_tree()).is_empty());
+        assert_eq!(e.report()[0].state, RouteState::AllSpeakers);
+        assert_eq!(e.report()[1].state, RouteState::AllSpeakers);
+
+        // Paused takes precedence over global all-speakers mode.
+        e.handle(Event::Paused(true), 30);
+        assert!(e.tick(30, &no_tree()).is_empty());
+        assert_eq!(e.report()[0].state, RouteState::Paused);
+        e.handle(Event::Paused(false), 40);
+        let _ = e.tick(40, &no_tree());
+
+        // Turning global all-speakers off restores per-display routing for stream 1.
+        e.handle(Event::AllSpeakers(false), 50);
+        assert!(!e.needs_all_speakers_sink());
+        assert_eq!(strip(e.tick(50, &no_tree())), mv(1, HDMI));
+    }
+
+    #[test]
+    fn display_output_all_routes_only_that_display() {
+        let mut c = cfg();
+        c.displays[1].output = OutputCfg::All; // REDMI -> all speakers
+        let mut e = Engine::new(c);
+        assert!(e.needs_all_speakers_sink());
+
+        resync(
+            &mut e,
+            vec![win("w1", 100, REDMI), win("w2", 200, LAPTOP)],
+            0,
+        );
+        e.handle(
+            Event::Audio(audio_with_all(vec![
+                st(1, 100, "mpv", ANALOG),
+                st(2, 200, "vlc", ANALOG),
+            ])),
+            0,
+        );
+        assert_eq!(strip(e.tick(0, &no_tree())), mv(1, ALL_SPEAKERS_SINK));
     }
 }

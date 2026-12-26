@@ -47,7 +47,12 @@ fn pick_focus(views: &[View<'_>]) -> Option<DisplayKey> {
 fn pick_priority(views: &[View<'_>], cfg: &Config) -> Option<DisplayKey> {
     let best = views
         .iter()
-        .filter(|v| matches!(cfg.output_for(&v.window.display), OutputCfg::Device(_)))
+        .filter(|v| {
+            matches!(
+                cfg.output_for(&v.window.display),
+                OutputCfg::Device(_) | OutputCfg::All
+            )
+        })
         .max_by_key(|v| {
             (
                 cfg.priority_of(&v.window.display),

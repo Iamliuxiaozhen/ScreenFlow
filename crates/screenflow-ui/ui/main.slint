@@ -37,6 +37,12 @@ export struct AppRuleRow {
     pin-index: int,
 }
 
+export struct SpeakerDeviceRow {
+    sink-name: string,
+    label: string,
+    checked: bool,
+}
+
 component NavTab inherits Rectangle {
     in property <string> label;
     in property <bool> active;
@@ -95,6 +101,10 @@ export component MainWindow inherits Window {
     in-out property <int> active-tab: 0;
     in property <bool> daemon-online: false;
     in property <bool> paused: false;
+    in property <bool> all-speakers: false;
+    in property <bool> all-speakers-ready: false;
+    in-out property <int> all-speakers-mode-index: 0;
+    in property <[SpeakerDeviceRow]> speaker-devices: [];
     in property <string> status-text: "正在连接 screenflowd…";
     in property <string> default-sink-text: "-";
     in property <string> last-move-text: "尚无迁移记录";
@@ -115,6 +125,9 @@ export component MainWindow inherits Window {
     in-out property <bool> restore-on-exit: true;
 
     callback toggle-paused();
+    callback toggle-all-speakers();
+    callback all-speakers-mode-changed(int);
+    callback speaker-device-toggled(int, bool);
     callback auto-discover();
     callback refresh-now();
     callback display-output-changed(int, int);
@@ -253,6 +266,90 @@ export component MainWindow inherits Window {
                     padding: 20px;
                     spacing: 16px;
                     alignment: start;
+
+                    // Global "All Speakers" simultaneous output card
+                    Rectangle {
+                        background: root.all-speakers ? #172b28 : #1b1f29;
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: root.all-speakers ? #2eb89a : #2a3140;
+
+                        VerticalLayout {
+                            padding: 14px;
+                            spacing: 10px;
+
+                            HorizontalLayout {
+                                spacing: 14px;
+                                alignment: space-between;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    Text {
+                                        text: "全部扬声器同时输出";
+                                        color: #eef2f7;
+                                        font-size: 14px;
+                                        font-weight: 600;
+                                    }
+                                    Text {
+                                        text: root.all-speakers
+                                            ? (root.all-speakers-ready
+                                                ? "已开启：所有音频流正在同步输出到合并扬声器设备，关闭后自动恢复按屏路由。"
+                                                : "已开启，但当前没有可用的物理扬声器可合并。")
+                                            : "一键让所有音频从多个扬声器同时出声；也可在下方为单个显示器单独选择“全部扬声器”。";
+                                        color: root.all-speakers ? #8ee6d1 : #8b95a7;
+                                        font-size: 12px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+
+                                Switch {
+                                    text: "使用全部扬声器";
+                                    checked: root.all-speakers;
+                                    enabled: root.daemon-online;
+                                    toggled => {
+                                        root.toggle-all-speakers();
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 12px;
+                                alignment: space-between;
+
+                                Text {
+                                    text: "合并设备范围";
+                                    color: #9aa3b2;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                                ComboBox {
+                                    width: 260px;
+                                    model: ["自动合并全部活跃物理扬声器", "自定义勾选参与设备"];
+                                    current-index: root.all-speakers-mode-index;
+                                    selected(_) => {
+                                        root.all-speakers-mode-changed(self.current-index);
+                                    }
+                                }
+                            }
+
+                            if root.all-speakers-mode-index == 1 : VerticalLayout {
+                                spacing: 6px;
+                                if root.speaker-devices.length == 0 : Text {
+                                    text: "当前未检测到可用物理音频输出设备。";
+                                    color: #8b95a7;
+                                    font-size: 12px;
+                                }
+                                for dev[idx] in root.speaker-devices : CheckBox {
+                                    text: dev.label;
+                                    checked: dev.checked;
+                                    toggled => {
+                                        root.speaker-device-toggled(idx, self.checked);
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     // Spatial desk topology strip
                     if root.displays.length > 0 : Rectangle {

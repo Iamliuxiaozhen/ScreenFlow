@@ -52,8 +52,30 @@ pub enum OutputCfg {
     Keep,
     /// Send the stream to the current system default sink.
     Default,
+    /// Send the stream to the combined "all speakers" virtual sink.
+    All,
     /// Send the stream to a specific device.
     Device(DeviceMatch),
+}
+
+/// How the "all speakers" combined sink chooses its member devices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AllSpeakersMode {
+    /// Automatically include every active physical output sink.
+    #[default]
+    Auto,
+    /// Only include the sinks explicitly listed in `sinks`.
+    Selected,
+}
+
+/// Configuration for the combined "all speakers" virtual sink.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllSpeakersCfg {
+    #[serde(default)]
+    pub mode: AllSpeakersMode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sinks: Vec<String>,
 }
 
 fn d_hysteresis() -> u64 {
@@ -173,6 +195,8 @@ pub struct Config {
     pub version: u32,
     #[serde(default)]
     pub general: General,
+    #[serde(default)]
+    pub all_speakers: AllSpeakersCfg,
     #[serde(default, rename = "display")]
     pub displays: Vec<DisplayCfg>,
     #[serde(default, rename = "app")]
@@ -188,6 +212,7 @@ impl Default for Config {
         Config {
             version: CONFIG_VERSION,
             general: General::default(),
+            all_speakers: AllSpeakersCfg::default(),
             displays: Vec::new(),
             apps: Vec::new(),
         }
@@ -263,6 +288,11 @@ impl Config {
 
     pub fn priority_of(&self, key: &DisplayKey) -> i32 {
         self.display(key).map(|d| d.priority).unwrap_or(0)
+    }
+
+    /// True when any configured display routes to the combined "all speakers" sink.
+    pub fn uses_all_speakers_output(&self) -> bool {
+        self.displays.iter().any(|d| d.output == OutputCfg::All)
     }
 
     /// The first rule that matches the application.
@@ -418,5 +448,31 @@ pin_display = "HJW|HDMI TO USB|1"
             !AppMatch::default().matches("anything", &[]),
             "empty match never matches"
         );
+    }
+
+    #[test]
+    fn parses_all_speakers_config_and_display_output() {
+        let raw = r#"
+version = 1
+
+[all_speakers]
+mode = "selected"
+sinks = ["alsa_output.a", "alsa_output.b"]
+
+[[display]]
+id = "DP-1"
+output = { kind = "all" }
+priority = 5
+"#;
+        let cfg = Config::parse(raw).unwrap();
+        assert_eq!(cfg.all_speakers.mode, AllSpeakersMode::Selected);
+        assert_eq!(
+            cfg.all_speakers.sinks,
+            vec!["alsa_output.a", "alsa_output.b"]
+        );
+        assert_eq!(cfg.output_for(&"DP-1".into()), OutputCfg::All);
+        assert!(cfg.uses_all_speakers_output());
+        let again = Config::parse(&cfg.to_toml()).unwrap();
+        assert_eq!(cfg, again);
     }
 }

@@ -126,6 +126,7 @@ fn sync_shared(
     shared: &Arc<RwLock<SharedSnapshot>>,
     engine: &Engine,
     audio: &Audio,
+    all_speakers_ready: bool,
     kwin_script_loaded: bool,
     config_path: &Path,
     last_move: &Option<MoveRecord>,
@@ -134,6 +135,8 @@ fn sync_shared(
         guard.config = engine.config().clone();
         guard.state = DaemonState {
             paused: engine.is_paused(),
+            all_speakers: engine.is_all_speakers(),
+            all_speakers_ready,
             kwin_script_loaded,
             config_path: config_path.display().to_string(),
             displays: engine.displays().to_vec(),
@@ -148,12 +151,15 @@ fn sync_shared(
 async fn update_tray(
     tray: &Option<tray::TrayHandle>,
     paused: bool,
+    all_speakers: bool,
     kwin_ok: bool,
     last_move: &Option<MoveRecord>,
 ) {
     let Some(handle) = tray else { return };
     let status_line = if paused {
         "ScreenFlow: Paused".to_string()
+    } else if all_speakers {
+        "ScreenFlow: All Speakers".to_string()
     } else if !kwin_ok {
         "ScreenFlow: Waiting for KWin".to_string()
     } else {
@@ -163,6 +169,7 @@ async fn update_tray(
     let _ = handle
         .update(move |t| {
             t.paused = paused;
+            t.all_speakers = all_speakers;
             t.status_line = status_line;
             t.last_move = last_summary;
         })
@@ -230,6 +237,7 @@ async fn main() -> Result<()> {
             while let Some(act) = tray_rx.recv().await {
                 let cmd = match act {
                     TrayAction::SetPaused(p) => DaemonCmd::SetPaused(p),
+                    TrayAction::SetAllSpeakers(on) => DaemonCmd::SetAllSpeakers(on),
                     TrayAction::Quit => DaemonCmd::Quit,
                 };
                 if fwd.send(cmd).is_err() {
@@ -247,6 +255,7 @@ async fn main() -> Result<()> {
     let now_ms = || -> Ms { epoch.elapsed().as_millis() as Ms };
 
     let mut engine = Engine::new(initial_cfg);
+    let mut combine = pactl::CombineManager::default();
     let mut audio = match pactl::snapshot().await {
         Ok(a) => {
             engine.handle(Event::Audio(a.clone()), now_ms());
@@ -257,17 +266,39 @@ async fn main() -> Result<()> {
             Audio::default()
         }
     };
+    if combine
+        .reconcile(
+            engine.needs_all_speakers_sink(),
+            engine.is_all_speakers(),
+            &audio,
+            &engine.config().all_speakers,
+        )
+        .await
+    {
+        if let Ok(snap) = pactl::snapshot().await {
+            audio = snap.clone();
+            engine.handle(Event::Audio(snap), now_ms());
+        }
+    }
     let mut last_move: Option<MoveRecord> = None;
 
     sync_shared(
         &shared,
         &engine,
         &audio,
+        combine.is_ready(&audio),
         kwin_loaded,
         &args.config_path,
         &last_move,
     );
-    update_tray(&tray_handle, engine.is_paused(), kwin_loaded, &last_move).await;
+    update_tray(
+        &tray_handle,
+        engine.is_paused(),
+        engine.is_all_speakers(),
+        kwin_loaded,
+        &last_move,
+    )
+    .await;
 
     let mut sigint = signal(SignalKind::interrupt()).context("register SIGINT")?;
     let mut sigterm = signal(SignalKind::terminate()).context("register SIGTERM")?;
@@ -305,6 +336,10 @@ async fn main() -> Result<()> {
                     }
                     DaemonCmd::SetPaused(p) => {
                         engine.handle(Event::Paused(p), now_ms());
+                        dirty = true;
+                    }
+                    DaemonCmd::SetAllSpeakers(on) => {
+                        engine.handle(Event::AllSpeakers(on), now_ms());
                         dirty = true;
                     }
                     DaemonCmd::Quit => break,
@@ -372,6 +407,22 @@ async fn main() -> Result<()> {
             }
         }
 
+        if combine
+            .reconcile(
+                engine.needs_all_speakers_sink(),
+                engine.is_all_speakers(),
+                &audio,
+                &engine.config().all_speakers,
+            )
+            .await
+        {
+            dirty = true;
+            if let Ok(snap) = pactl::snapshot().await {
+                audio = snap.clone();
+                engine.handle(Event::Audio(snap), now_ms());
+            }
+        }
+
         let due_now = engine.next_wakeup().is_some_and(|d| now_ms() >= d);
         if due_now {
             let actions = engine.tick(now_ms(), &ProcFs);
@@ -415,16 +466,29 @@ async fn main() -> Result<()> {
                 &shared,
                 &engine,
                 &audio,
+                combine.is_ready(&audio),
                 kwin_loaded,
                 &args.config_path,
                 &last_move,
             );
-            update_tray(&tray_handle, engine.is_paused(), kwin_loaded, &last_move).await;
+            update_tray(
+                &tray_handle,
+                engine.is_paused(),
+                engine.is_all_speakers(),
+                kwin_loaded,
+                &last_move,
+            )
+            .await;
             emit_state_changed(&conn).await;
         }
     }
 
     log::info("shutting down screenflowd");
+    if let Ok(snap) = pactl::snapshot().await {
+        audio = snap.clone();
+        engine.handle(Event::Audio(snap), now_ms());
+    }
+    combine.shutdown(&audio).await;
     if let Ok(snap) = pactl::snapshot().await {
         engine.handle(Event::Audio(snap), now_ms());
     }
